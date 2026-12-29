@@ -1,0 +1,85 @@
+name: Build Zephyr
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Clone Stockfish 19 + fetch net
+        run: |
+          git clone --depth 1 --branch sf_19 https://github.com/official-stockfish/Stockfish.git sf
+          cd sf/src && make net && ls -la *.nnue
+
+      - name: Cross-compile Stockfish for iOS arm64 -> libstockfish.a
+        run: |
+          cd sf/src
+          SDK=$(xcrun -sdk iphoneos --show-sdk-path)
+          CXX=$(xcrun -sdk iphoneos -f clang++)
+          FLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0 \
+                 -std=c++17 -O3 -DNDEBUG -fno-exceptions \
+                 -DUSE_PTHREADS -DIS_64BIT -DUSE_POPCNT -DUSE_NEON=8 \
+                 -I. -w"
+          set -e
+          for f in $(find . -name '*.cpp' ! -path './universal/*'); do
+            $CXX $FLAGS -c "$f" -o "$f.o"
+          done
+          ar rcs libstockfish.a $(find . -name '*.cpp.o' ! -name 'main.cpp.o')
+          echo "libstockfish.a: $(du -h libstockfish.a | cut -f1)"
+
+      - name: Fetch Maia CoreML model into layout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "layout/Library/Application Support/Chess"
+          REL_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/maia-model")
+          echo "release json size: $(echo "$REL_JSON" | wc -c)"
+          # pair each asset's API url with its name (asset objects contain a
+          # nested uploader object that breaks naive field splitting)
+          ASSET_URL=$(paste \
+            <(echo "$REL_JSON" | grep -o 'https://api.github.com/repos/[^"]*/assets/[0-9]*') \
+            <(echo "$REL_JSON" | grep -o '"browser_download_url": *"[^"]*"' | sed 's|.*/||;s|"||g') \
+            | grep 'maia79m.mlpackage.zip' | cut -f1)
+          echo "asset url: $ASSET_URL"
+          test -n "$ASSET_URL"
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$ASSET_URL" -o model.zip
+          ls -la model.zip
+          unzip -q model.zip -d "layout/Library/Application Support/Chess"
+          chmod -R a+rX "layout/Library/Application Support/Chess"
+          MP="layout/Library/Application Support/Chess/maia79m.mlpackage"
+          cp "$MP/Manifest.json" maia_mfst.json
+          cp "$MP/Data/com.apple.CoreML/model.mlmodel" maia_model.bin
+          # neuralnetwork models store weights inline in model.mlmodel; weight.bin may not exist
+          touch maia_wghts.bin
+          cp "$MP/Data/com.apple.CoreML/weights/weight.bin" maia_wghts.bin 2>/dev/null || true
+          ls -la maia_mfst.json maia_model.bin maia_wghts.bin
+
+      - name: Setup Theos
+        uses: beerpiss/theos-action@v1
+        with:
+          cache: true
+
+      - name: Build .deb
+        run: make package FINALPACKAGE=1
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+      - name: Publish .deb as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DEB=$(ls packages/*.deb | head -1)
+          echo "built: $DEB"
+          gh release view latest >/dev/null 2>&1             || gh release create latest --prerelease --title "Zephyr (rolling build)"                  --notes "Rolling dev build. Use the v3.0.3 release for the stable download."
+          gh release upload latest "$DEB" --clobber
+          gh release view v3.0.3 >/dev/null 2>&1             || gh release create v3.0.3 "$DEB" --title "Zephyr v3.0.3"                  --notes "Komodo Positional engine, chessv3 auto timing, auto-recapture, flag mode, full move analysis."
+          gh release upload v3.0.3 "$DEB" --clobber

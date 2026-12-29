@@ -1,0 +1,41 @@
+name: Convert Maia3-79M to CoreML
+
+on:
+  workflow_dispatch:   # manual only - macos minutes are precious (10x billing)
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.7.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install coremltools chess numpy huggingface_hub
+
+      - name: Clone maia3 (model code)
+        run: git clone --depth 1 https://github.com/CSSLab/maia3 ci/maia3
+
+      - name: Convert + validate
+        run: python ci/convert_maia.py
+
+      - name: Publish model as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view maia-model --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create maia-model --repo "$GITHUB_REPOSITORY" \
+                 --title "Maia CoreML models" --notes "Converted human-model .mlpackage bundles"
+          gh release upload maia-model maia79m.mlpackage.zip --repo "$GITHUB_REPOSITORY" --clobber
+          echo "uploaded maia79m.mlpackage.zip"
