@@ -2870,9 +2870,10 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     // ---- Maia Auto: blunder punisher ----
     // compare our eval this turn vs last turn: if it jumped because the
     // opponent gave up material, "spot it" like a human (~2s) and take.
+    double prevEvalForSwing = (gKPrevEvalUs > 500.0) ? 0.0 : gKPrevEvalUs;
     gKBlunderPunish = NO;
     if (gKAuto && gMyColor >= 0 && gLastFen.length && fenSideToMove(gLastFen) == gMyColor) {
-        double evalSwing = evalForUs - gKPrevEvalUs;   // even when we're already winning,
+        double evalSwing = evalForUs - prevEvalForSwing;   // even when we're already winning,
         // a fresh drop is still a hang worth "spotting" - never suppress the trigger
         if ((isMate && mateIn > 0) || evalSwing >= 2.0) {
             // flat ~2s human reaction on any spotted blunder/mate: a real
@@ -2941,6 +2942,19 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
         dbg(@"no board ref for arrow");
     }
     gHideArrows = NO;   // new suggestion always shows
+
+    // Maia 79M path: brilliant / big-find long stare (works even when not using staged search).
+    // Only when we have time and not already in a snap/flag path.
+    if (gKAuto && gKSnapDelay < 0.0 && gKLastMine > 12.0 &&
+        ((isMate && mateIn > 0) || (evalForUs - prevEvalForSwing >= 2.0))) {
+        double pause = 6.5 + (arc4random_uniform(1000) / 1000.0) * 7.5;   // 6.5-14s
+        if (pause > gKLastMine * 0.42) pause = MAX(2.2, gKLastMine * 0.42);
+        if (gKLastMine > 25.0 && arc4random_uniform(100) < 12)
+            pause = MIN(pause * 1.3, gKLastMine * 0.48);
+        gKSnapDelay = pause;
+        dbg([NSString stringWithFormat:@"kauto Maia: brilliant find - staring %.1fs", pause]);
+    }
+
     tryAutoPlay(bestmove, gLastFen, board);
 }
 
@@ -3344,16 +3358,25 @@ static void maiaSearch(NSString *fen, NSString *snap, BOOL stmWhite,
 }
 static NSArray<NSString *> *maiaCandidatePaths(void) {
     NSMutableArray<NSString *> *c = [NSMutableArray array];
-    [c addObject:@"/var/jb/Library/Application Support/Chess/maia3_5m.mlpackage"];
-    [c addObject:@"/Library/Application Support/Chess/maia3_5m.mlpackage"];
+    // Prefer 79M if present, fall back to 5m
+    NSArray *names = @[@"maia79m.mlpackage", @"maia3_79m.mlpackage", @"maia3_5m.mlpackage"];
+    for (NSString *n in names) {
+        [c addObject:[NSString stringWithFormat:@"/var/jb/Library/Application Support/Chess/%@", n]];
+        [c addObject:[NSString stringWithFormat:@"/Library/Application Support/Chess/%@", n]];
+    }
     NSArray *res = [[NSBundle mainBundle] pathsForResourcesOfType:nil inDirectory:nil];
     for (NSString *r in res) {
-        [c addObject:[r stringByAppendingPathComponent:@"maia3_5m.mlpackage"]];
-        [c addObject:[r stringByAppendingPathComponent:@"Chess/maia3_5m.mlpackage"]];
+        for (NSString *n in names) {
+            [c addObject:[r stringByAppendingPathComponent:n]];
+            [c addObject:[r stringByAppendingPathComponent:[NSString stringWithFormat:@"Chess/%@", n]]];
+        }
     }
     NSURL *libDir = [[NSFileManager defaultManager]
                      URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
-    if (libDir) [c addObject:[[libDir path] stringByAppendingPathComponent:@"Application Support/Chess/maia3_5m.mlpackage"]];
+    if (libDir) {
+        for (NSString *n in names)
+            [c addObject:[[libDir path] stringByAppendingPathComponent:[NSString stringWithFormat:@"Application Support/Chess/%@", n]]];
+    }
     return c;
 }
 
@@ -3839,8 +3862,9 @@ static void fetchMove(NSString *fen) {
                 if (movesLeft < 6) movesLeft = 6;
 
                 double baseSec = (mine > 1.0) ? (mine / (double)movesLeft) : 4.0;
-                // mild random variation so consecutive moves never match
-                double mult = 0.65 + (arc4random_uniform(1000) / 1000.0) * 0.7;
+                // wider human variation + occasional longer "calculation" outlier
+                double mult = 0.48 + (arc4random_uniform(1000) / 1000.0) * 1.15;  // 0.48-1.63
+                if (arc4random_uniform(100) < 9) mult *= 1.35 + (arc4random_uniform(1000)/1000.0)*0.7; // outlier
                 double thinkSec = baseSec * mult;
                 // format soft ceilings so bullet never sits for 20s
                 double softCeil = (gKPeakMine > 0 && gKPeakMine < 20) ? 6.0
