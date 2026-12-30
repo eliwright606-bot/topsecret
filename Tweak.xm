@@ -2725,15 +2725,20 @@ static double kautoFormatDelay(double mine, double peak, BOOL easy, BOOL hard) {
     }
 
     // Multipliers (random within band so it never looks robotic)
+    // Wider bands + occasional outliers for more human irregularity
     double multLo, multHi;
     if (easy) {
-        multLo = 0.35; multHi = 0.75;          // book / obvious
+        multLo = 0.25; multHi = 0.85;          // book / obvious — sometimes very quick
     } else if (hard) {
-        multLo = 1.4;  multHi = 2.6;           // complex / critical
+        multLo = 1.2;  multHi = 3.2;           // complex / critical — can stare longer
     } else {
-        multLo = 0.7;  multHi = 1.35;          // normal
+        multLo = 0.55; multHi = 1.65;          // normal
     }
     double mult = multLo + (arc4random_uniform(1000) / 1000.0) * (multHi - multLo);
+    // 8% chance of an extra "hmm" outlier on non-easy moves
+    if (!easy && (arc4random_uniform(100) < 8)) {
+        mult *= 1.4 + (arc4random_uniform(1000) / 1000.0) * 0.8;  // 1.4-2.2x extra
+    }
     double d = base * mult;
 
     // Format-specific absolute floors & soft ceilings (human ranges)
@@ -2761,7 +2766,8 @@ static double kautoFormatDelay(double mine, double peak, BOOL easy, BOOL hard) {
         if (d > mine * maxShare) d = mine * maxShare;
     }
     // Absolute minimum so it never looks like a 0.1s robot outside flag mode
-    if (d < 0.35) d = 0.35;
+    // Slightly higher + tiny jitter so easy moves don't cluster too tightly
+    if (d < 0.42) d = 0.42 + (arc4random_uniform(1000) / 1000.0) * 0.15;
 
     return d;
 }
@@ -2816,8 +2822,12 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
             fastDrag = YES;
         } else {
             // Search already spent the ChessBotX-style allocated think time.
-            // Only a small residual human "hand starts moving" delay.
-            delay = 0.18 + (arc4random_uniform(1000) / 1000.0) * 0.35;   // 0.18-0.53s
+            // Residual human "hand starts moving" + occasional micro-hesitation.
+            // Base 0.12-0.48s, plus 12% chance of a longer 0.6-1.4s "wait, is this right?" pause.
+            delay = 0.12 + (arc4random_uniform(1000) / 1000.0) * 0.36;
+            if (arc4random_uniform(100) < 12) {
+                delay += 0.5 + (arc4random_uniform(1000) / 1000.0) * 0.9;  // extra hesitation
+            }
         }
     } else {
         // depth fallback: keep a sane pacing curve of our clock
@@ -3472,10 +3482,11 @@ static void kautoStageResult(const EngineLine *lines, int count, NSInteger human
     double lastEvalUs = (gKPrevEvalUs > 500.0) ? 0.0 : gLastEval;
 
     BOOL hard = theyMate
-             || (h0 && h1 && (ev0 - ev1) >= 0.8)        // one forcing shot
-             || (h0 && fabs(ev0 - lastEvalUs) >= 1.5)   // position shifted hard
-             || (h0 && ev0 <= -1.5);                    // worse - be careful
-    BOOL brilliant = weMate || (h0 && (ev0 - lastEvalUs) >= 2.5);
+             || (h0 && h1 && (ev0 - ev1) >= 0.6)        // one forcing shot (lowered threshold)
+             || (h0 && fabs(ev0 - lastEvalUs) >= 1.2)   // position shifted hard
+             || (h0 && ev0 <= -1.2)                     // worse - be careful
+             || (h0 && h1 && fabs(ev0 - ev1) >= 1.2);   // multi-PV disagreement = calculation needed
+    BOOL brilliant = weMate || (h0 && (ev0 - lastEvalUs) >= 2.2);
 
     if (stage == 0 && hard) {
         dbg(@"kauto: HARD position - pausing and calculating deeper");
@@ -3483,11 +3494,14 @@ static void kautoStageResult(const EngineLine *lines, int count, NSInteger human
         return;
     }
     if (brilliant) {
-        // found something big: a human stares LONG before playing a sac -
-        // 6-10s pause (bullet included), but never burn more than half the
-        // clock and never flag ourselves over it
-        double pause = 6.0 + (arc4random_uniform(1000) / 1000.0) * 4.0;   // 6-10s
-        if (gKLastMine >= 0.0 && pause > gKLastMine * 0.5) pause = MAX(2.0, gKLastMine * 0.5);
+        // found something big: a human stares LONG before playing a sac / brilliant -
+        // 7-14s pause (bullet included when safe), but never burn more than half the
+        // clock and never flag ourselves over it. Extra variance so it doesn't cluster.
+        double pause = 7.0 + (arc4random_uniform(1000) / 1000.0) * 7.0;   // 7-14s
+        if (gKLastMine >= 0.0 && pause > gKLastMine * 0.45) pause = MAX(2.5, gKLastMine * 0.45);
+        // 15% chance of an even longer "is this sound?" stare when we have time
+        if (gKLastMine > 20.0 && arc4random_uniform(100) < 15)
+            pause = MIN(pause * 1.35, gKLastMine * 0.5);
         gKSnapDelay = pause;
         dbg([NSString stringWithFormat:@"kauto: big find - staring %.1fs before playing", pause]);
     }
