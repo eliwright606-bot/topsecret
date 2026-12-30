@@ -2733,7 +2733,8 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
             else delay = 0.1 + ((crit - 4.0) / 6.0) * 0.9;   // 0.1@4s -> 1.0@10s
             fastDrag = YES;
         } else {
-            delay = 0.08 + (arc4random_uniform(1000) / 1000.0) * 0.15;
+            // normal (non-flag) human tap delay — was 80-230ms which made every move feel like 0.4s total
+            delay = 0.45 + (arc4random_uniform(1000) / 1000.0) * 0.9;   // 0.45 – 1.35s
         }
     } else {
         // depth fallback: keep a sane pacing curve of our clock
@@ -3046,15 +3047,24 @@ static const char *kCatalanBook[][2] = {
 static const int kCatalanBookN = (int)(sizeof(kCatalanBook) / sizeof(kCatalanBook[0]));
 
 static NSString *catalanBookMove(void) {
-    if (gMyColor == 1) return nil;   // the Catalan is a white opening
-                                     // (-1 = still unknown: if we are asked to
-                                     //  move first we ARE white, keep book on)
-    if (!gUciSeq) return @"d2d4";    // move 1
+    // White Catalan book + basic Black responses so opening actually fires
+    if (!gUciSeq) gUciSeq = [NSMutableString string];
     NSString *seq = [gUciSeq stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    for (int i = 0; i < kCatalanBookN; i++) {
-        NSString *pre = [NSString stringWithUTF8String:kCatalanBook[i][0]];
-        if ([seq isEqualToString:pre])
-            return [NSString stringWithUTF8String:kCatalanBook[i][1]];
+    if (gMyColor == 0 || (gMyColor < 0 && seq.length == 0)) {
+        // White (or color unknown and we move first)
+        if (seq.length == 0) return @"d2d4";
+        for (int i = 0; i < kCatalanBookN; i++) {
+            NSString *pre = [NSString stringWithUTF8String:kCatalanBook[i][0]];
+            if ([seq isEqualToString:pre])
+                return [NSString stringWithUTF8String:kCatalanBook[i][1]];
+        }
+    }
+    // Simple Black book so opening isn't completely dead as Black
+    if (gMyColor == 1) {
+        if ([seq isEqualToString:@"e2e4"]) return @"c7c6";
+        if ([seq isEqualToString:@"d2d4"]) return @"d7d5";
+        if ([seq isEqualToString:@"d2d4 d7d5 c2c4"]) return @"e7e6";
+        if ([seq isEqualToString:@"d2d4 d7d5 c2c4 e7e6 g2g3"]) return @"g8f6";
     }
     return nil;
 }
@@ -3646,7 +3656,7 @@ static void fetchMove(NSString *fen) {
         //    fullmove counter is hardcoded to 1)
         int ourPlies = gKOurMoveCount;
         if (gKBook && gKOurMoveCount < 6) {
-            int mt = 100 + (int)arc4random_uniform(400);           // 0.1 - 0.5s
+            int mt = 250 + (int)arc4random_uniform(350);           // 0.25 - 0.60s think
             gKAutoClockManaged = YES;
             NSString *bookMove = catalanBookMove();
             BOOL startpos = [fen hasPrefix:@"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w"];
