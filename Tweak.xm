@@ -2686,6 +2686,36 @@ static void kautoRematchKick(void) {
 // long to think (native time management, every format, never flags) — so we
 // just tap it out with a tiny human jitter. On the rare depth-fallback path
 // (clock not readable), the pacing curve takes over.
+
+// Format-aware human timing: easy moves snap, hard moves think, scaled to time control
+static double kautoFormatDelay(double mine, double peak, BOOL easy, BOOL hard) {
+    // Detect format from peak clock
+    BOOL bullet = (peak > 0 && peak < 25);
+    BOOL blitz  = (peak >= 25 && peak < 90);
+    BOOL rapid  = (peak >= 90 && peak < 300);
+    // classic = everything else
+
+    double lo, hi;
+    if (bullet) {
+        lo = easy ? 0.15 : (hard ? 0.6 : 0.3);
+        hi = easy ? 0.35 : (hard ? 1.4 : 0.7);
+    } else if (blitz) {
+        lo = easy ? 0.25 : (hard ? 1.2 : 0.5);
+        hi = easy ? 0.6  : (hard ? 2.8 : 1.4);
+    } else if (rapid) {
+        lo = easy ? 0.4  : (hard ? 2.0 : 0.8);
+        hi = easy ? 1.0  : (hard ? 5.5 : 2.5);
+    } else {
+        lo = easy ? 0.6  : (hard ? 3.0 : 1.2);
+        hi = easy ? 1.5  : (hard ? 9.0 : 4.0);
+    }
+    double d = lo + (arc4random_uniform(1000) / 1000.0) * (hi - lo);
+    // Never use more than ~25% of remaining time
+    if (mine > 0 && d > mine * 0.25) d = MAX(lo, mine * 0.25);
+    if (d < 0.12) d = 0.12;
+    return d;
+}
+
 static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferredBoard) {
     if (!gKAuto || !gEnabled) return;
     if (gPuzzleCtx) return;
@@ -2735,8 +2765,10 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
             else delay = 0.1 + ((crit - 4.0) / 6.0) * 0.9;   // 0.1@4s -> 1.0@10s
             fastDrag = YES;
         } else {
-            // normal (non-flag) human tap delay — was 80-230ms which made every move feel like 0.4s total
-            delay = 0.45 + (arc4random_uniform(1000) / 1000.0) * 0.9;   // 0.45 – 1.35s
+            // Format-aware: easy vs hard, scaled to bullet/blitz/rapid/classic
+            BOOL easy = (gKOurMoveCount < 6);          // opening / book-ish
+            BOOL hard = (gKBlunderPunish);             // we just spotted something big
+            delay = kautoFormatDelay(gKLastMine, gKPeakMine, easy, hard);
         }
     } else {
         // depth fallback: keep a sane pacing curve of our clock
@@ -2753,12 +2785,9 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
         } else if (gKTempoBand) {   // tempo: quick taps, no long humanizing
             delay = 0.15 + (arc4random_uniform(1000) / 1000.0) * 0.2;   // 0.15 - 0.35s
         } else {
-            double base = 0.05 + (mine >= 0.0 ? mine : 30.0) / 38.0;
-            if (base > 2.6) base = 2.6;
-            double r = (double)arc4random_uniform(2001) / 1000.0 - 1.0;
-            delay = base * (1.0 + 0.25 * r);
-            if (mine >= 0.0 && delay > mine / 4.0) delay = mine / 4.0;
-            if (delay < 0.05) delay = 0.05;
+            BOOL easy = (gKOurMoveCount < 6);
+            BOOL hard = NO;
+            delay = kautoFormatDelay(mine, gKPeakMine, easy, hard);
         }
     }
     if (delay > 5.0) delay = 5.0;
