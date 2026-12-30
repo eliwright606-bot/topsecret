@@ -2470,10 +2470,10 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
         CGPoint z = CGPointMake(wr.origin.x + to.x,   wr.origin.y + to.y);
         chFakeTouchFire(a, w, UITouchPhaseBegan);
         // super-fast premove-style drag for flag / snap / recapture
-        // (1 step + near-instant end looks like a real premove)
-        const int steps = gKFastDrag ? 1 : 5;
-        const double stepGap = gKFastDrag ? 0.004 : 0.016;
-        const double endAt = gKFastDrag ? 0.025 : 0.12;
+        // still needs enough steps for the board to register the gesture
+        const int steps = gKFastDrag ? 3 : 6;
+        const double stepGap = gKFastDrag ? 0.012 : 0.018;
+        const double endAt = gKFastDrag ? 0.055 : 0.14;
         for (int i = 1; i <= steps; i++) {
             CGFloat t = (CGFloat)i / steps;
             CGPoint p = CGPointMake(a.x + (z.x - a.x) * t, a.y + (z.y - a.y) * t);
@@ -2595,8 +2595,8 @@ static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries) {
     }
 
     // verify the move actually landed: if the game hasn't advanced after
-    // 0.45s and it's still our turn, the synthetic drag didn't take - replay
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+    // 0.70s and it's still our turn, the synthetic drag didn't take - replay
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.70 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (!gKAuto || !gEnabled) return;
         if (![fen isEqualToString:gLastFen]) return;                  // advanced — done
@@ -2809,17 +2809,18 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
     if (gKAutoClockManaged) {
         // managed mode = search already used the think budget; add only a
         // small human tap delay (80-230ms), never the old 0-5s scatter
-        // flag band: EITHER clock under 10s -> fast play 0.1-1.0s (scaled),
-        // but when either clock is at/under 4s snap hard to 0.1s + fast drag
-        // (our clock low: don't flag ourselves; their clock low: flag THEM)
-        if ((gKLastMine >= 0.0 && gKLastMine < kautoFlagThresh(gKPeakMine)) ||
-            (gKLastOpp >= 0.0 && gKLastOpp < kautoFlagThresh(gKPeakOpp))) {
-            double crit = 10.0;
-            if (gKLastMine >= 0.0) crit = MIN(crit, gKLastMine);
-            if (gKLastOpp >= 0.0) crit = MIN(crit, gKLastOpp);
+        // flag band: only go full 0.1s snap when OUR clock is critical.
+        // If only their clock is low we use a quick but reliable tempo so
+        // the drag still lands (pure 0.1s + 1-step was failing to register).
+        if (gKLastMine >= 0.0 && gKLastMine < kautoFlagThresh(gKPeakMine)) {
+            double crit = gKLastMine;
             if (crit <= 4.0) delay = 0.1;
             else delay = 0.1 + ((crit - 4.0) / 6.0) * 0.9;   // 0.1@4s -> 1.0@10s
             fastDrag = YES;
+        } else if (gKLastOpp >= 0.0 && gKLastOpp < 8.0 && gKLastMine >= 15.0) {
+            // their clock bleeding, we have time: quick but landable
+            delay = 0.28 + (arc4random_uniform(1000) / 1000.0) * 0.35;  // 0.28-0.63s
+            fastDrag = NO;
         } else {
             // Search already spent the ChessBotX-style allocated think time.
             // Residual human "hand starts moving" + occasional micro-hesitation.
@@ -2833,15 +2834,12 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
         // depth fallback: keep a sane pacing curve of our clock
         double mine = -1.0, theirs = -1.0;
         readClocks(preferredBoard, &mine, &theirs);
-        if ((mine >= 0.0 && mine < kautoFlagThresh(gKPeakMine)) ||
-            (theirs >= 0.0 && theirs < kautoFlagThresh(gKPeakOpp))) {   // flag band: either clock critical
-            double crit = 10.0;
-            if (mine >= 0.0) crit = MIN(crit, mine);
-            if (theirs >= 0.0) crit = MIN(crit, theirs);
+        if (mine >= 0.0 && mine < kautoFlagThresh(gKPeakMine)) {   // only OUR clock critical
+            double crit = mine;
             if (crit <= 4.0) delay = 0.1;
-            else delay = 0.1 + ((crit - 4.0) / 6.0) * 0.9;   // 0.1@4s -> 1.0@10s
+            else delay = 0.1 + ((crit - 4.0) / 6.0) * 0.9;
             fastDrag = YES;
-        } else if (gKTempoBand) {   // tempo: quick taps, no long humanizing
+        } else if (theirs >= 0.0 && theirs < 8.0 && mine >= 15.0) {
             delay = 0.15 + (arc4random_uniform(1000) / 1000.0) * 0.2;   // 0.15 - 0.35s
         } else {
             BOOL easy = (gKOurMoveCount < 6);
@@ -3819,8 +3817,8 @@ static void fetchMove(NSString *fen) {
             gKTempoBand = NO;
             double threshMine = kautoFlagThresh(gKPeakMine);
             double threshOpp = kautoFlagThresh(gKPeakOpp);
-            BOOL flagBand = (mine >= 0.0 && mine < threshMine) || (opp >= 0.0 && opp < threshOpp);
-            BOOL tempoBand = NO;
+            BOOL flagBand = (mine >= 0.0 && mine < threshMine);   // only OUR clock critical
+            BOOL tempoBand = (opp >= 0.0 && opp < 12.0 && mine >= 15.0);  // their clock low, we have time
             if (flagBand) {
                 // flag band: EITHER clock under 10s - scaled 0.1-1.0s (0.1 when <=4s),
                 // checks preferred. Their clock low = flag THEM with fast checks.
@@ -5153,7 +5151,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.2 (Maia3-79M, Catalan full theory, flag premove 0.1@≤4s, smart 2s punish, auto-hide, cooler UI, human timing)");
+    dbg(@"loaded v3.1.3 (Maia3-79M, Catalan full theory, flag only on our clock, reliable drag, smart 2s punish, auto-hide, cooler UI, human timing)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
