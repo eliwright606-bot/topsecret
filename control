@@ -1,10 +1,9 @@
 Package: com.chess.assistant
 Name: Zephyr
 Depends: mobilesubstrate
-Version: 3.0.3
+Version: 3.1.0
 Architecture: iphoneos-arm64
-Description: On-device chess assistant for Chess.com — humanized Stockfish 19 core.
-             Depth-based strength with CCRL labels, auto-recapture and flag-mode auto play.
+Description: On-device chess assistant for Chess.com — Maia 3 + Catalan theory, smart auto, auto-hide, premove-style flag/recapture, cool mint UI.
 Maintainer: epic
 Author: epic
 Section: Tweaks
