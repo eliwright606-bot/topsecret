@@ -2694,7 +2694,9 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
     if (gMyColor < 0) { dbg(@"kauto: color unknown, skip"); return; }
     int snapSide = fenSideToMove(fenSnap);
     if (snapSide < 0 || snapSide != gMyColor) return;
-    gKOurMoveCount++;
+    // move count is incremented only after we decide to play (below)
+
+    gKOurMoveCount++;   // count only when we actually intend to play
 
     // instant recapture: one-shot exact snap delay (flat 0.1s take-back;
     // only the blunder punisher uses the long 2s reaction)
@@ -3666,6 +3668,9 @@ static void fetchMove(NSString *fen) {
                 gUciSeq = [NSMutableString string];
                 if (fenSideToMove(fen) == 0) bookMove = @"d2d4";   // Catalan d4, never e4
             }
+            // Force Catalan d4 if we are White, move 1, and book returned nothing
+            if (!bookMove && (gMyColor == 0 || fenSideToMove(fen) == 0) && gKOurMoveCount == 0)
+                bookMove = @"d2d4";
             if (!bookMove && gMyColor == 0 && gKOurMoveCount == 0 && !gUciSeq.length)
                 bookMove = @"d2d4";   // move 1 and we are WHITE (never assume from an empty seq: black's first turn can also arrive with no moves played)
             if (!bookMove)
