@@ -2687,32 +2687,36 @@ static void kautoRematchKick(void) {
 // just tap it out with a tiny human jitter. On the rare depth-fallback path
 // (clock not readable), the pacing curve takes over.
 
-// Format-aware human timing: easy moves snap, hard moves think, scaled to time control
+// Format-aware human timing based on real Chess.com / typical human data
+// Easy = book / recapture / obvious, Hard = complex / big swing
 static double kautoFormatDelay(double mine, double peak, BOOL easy, BOOL hard) {
-    // Detect format from peak clock
-    BOOL bullet = (peak > 0 && peak < 25);
-    BOOL blitz  = (peak >= 25 && peak < 90);
-    BOOL rapid  = (peak >= 90 && peak < 300);
-    // classic = everything else
+    BOOL bullet = (peak > 0 && peak < 20);
+    BOOL blitz  = (peak >= 20 && peak < 90);
+    BOOL rapid  = (peak >= 90 && peak < 360);
+    // classical = 360s+
 
     double lo, hi;
     if (bullet) {
-        lo = easy ? 0.15 : (hard ? 0.6 : 0.3);
-        hi = easy ? 0.35 : (hard ? 1.4 : 0.7);
+        // ~0.5-1.5s easy, 1-3s normal, 3-6s hard
+        lo = easy ? 0.5 : (hard ? 2.5 : 1.0);
+        hi = easy ? 1.5 : (hard ? 6.0 : 3.0);
     } else if (blitz) {
-        lo = easy ? 0.25 : (hard ? 1.2 : 0.5);
-        hi = easy ? 0.6  : (hard ? 2.8 : 1.4);
+        // ~2-5s easy, 5-12s normal, 12-20s hard
+        lo = easy ? 2.0 : (hard ? 10.0 : 5.0);
+        hi = easy ? 5.0 : (hard ? 20.0 : 12.0);
     } else if (rapid) {
-        lo = easy ? 0.4  : (hard ? 2.0 : 0.8);
-        hi = easy ? 1.0  : (hard ? 5.5 : 2.5);
+        // ~8-15s easy, 15-35s normal, 35-70s hard
+        lo = easy ? 8.0  : (hard ? 30.0 : 15.0);
+        hi = easy ? 15.0 : (hard ? 70.0 : 35.0);
     } else {
-        lo = easy ? 0.6  : (hard ? 3.0 : 1.2);
-        hi = easy ? 1.5  : (hard ? 9.0 : 4.0);
+        // classical: 20-40s easy, 40-90s normal, 90-180s hard
+        lo = easy ? 20.0 : (hard ? 80.0 : 40.0);
+        hi = easy ? 40.0 : (hard ? 180.0 : 90.0);
     }
     double d = lo + (arc4random_uniform(1000) / 1000.0) * (hi - lo);
-    // Never use more than ~25% of remaining time
-    if (mine > 0 && d > mine * 0.25) d = MAX(lo, mine * 0.25);
-    if (d < 0.12) d = 0.12;
+    // Cap at 30% of remaining time so we don't flag ourselves
+    if (mine > 2.0 && d > mine * 0.30) d = MAX(lo * 0.5, mine * 0.30);
+    if (d < 0.4) d = 0.4;
     return d;
 }
 
