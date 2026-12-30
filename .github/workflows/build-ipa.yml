@@ -1,0 +1,88 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct URL to a decrypted Chess.com .ipa (leave empty to use .ipa_url in the repo)"
+        required: false
+        type: string
+      label:
+        description: "Label for the output filename (e.g. ios16, ios17)"
+        required: false
+        default: "ios17"
+        type: string
+  push:
+    branches: [ main ]
+    paths: [ '.ipa_url' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve IPA URL + label
+        run: |
+          URL="${{ inputs.ipa_url }}"
+          [ -n "$URL" ] || URL="$(head -1 .ipa_url 2>/dev/null || true)"
+          [ -n "$URL" ] || { echo "::error::no ipa_url input and no .ipa_url file"; exit 1; }
+          LABEL="${{ inputs.label }}"
+          [ -n "$LABEL" ] || LABEL="$(sed -n '2p' .ipa_url 2>/dev/null | tr -d '[:space:]')"
+          [ -n "$LABEL" ] || LABEL="ios17"
+          echo "IPA_URL=$URL" >> "$GITHUB_ENV"
+          echo "IPA_LABEL=$LABEL" >> "$GITHUB_ENV"
+
+      - name: Download decrypted IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fL --retry 3 -H "Authorization: token $GH_TOKEN" -H "Accept: application/octet-stream" -o chess.ipa "$IPA_URL"
+          [ -s chess.ipa ] || { echo "::error::downloaded IPA is empty"; exit 1; }
+
+      - name: Read Chess version + set output name
+        run: |
+          unzip -qq chess.ipa -d _ver
+          PLIST="$(find _ver/Payload -maxdepth 2 -name Info.plist | head -1)"
+          VER="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null || echo unknown)"
+          rm -rf _ver
+          echo "CHESS_VER=$VER" >> "$GITHUB_ENV"
+          echo "OUT=Zephyr_v3.0.3_Chess${VER}_${IPA_LABEL}.ipa" >> "$GITHUB_ENV"
+          echo "output: Zephyr_v3.0.3_Chess${VER}_${IPA_LABEL}.ipa"
+
+      - name: Download Zephyr .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download latest --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir . --clobber
+          mv -f $(ls -t com.chess.assistant_*.deb | head -n1) chess-assistant.deb
+          ls -la chess-assistant.deb
+
+      - name: Install cyan
+        run: |
+          brew install ldid
+          pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+
+      - name: Inject tweak into IPA
+        run: |
+          cyan -i chess.ipa -o "$OUT" \
+               -uwef chess-assistant.deb -n "Chess" -b com.chess.iphone
+          ls -la "$OUT"
+
+      - name: Publish IPA to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the deb build creates/deletes releases while this job runs in
+          # parallel (it may run 8+ minutes longer) — retry until it lands
+          for t in latest v3.0.3; do
+            for i in $(seq 1 48); do
+              if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                if gh release upload "$t" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber; then break; fi
+              fi
+              echo "retrying $t upload ($i)..."; sleep 15
+            done
+          done
