@@ -5153,7 +5153,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.1 (Maia3-79M, Catalan full theory, flag premove 0.1@≤4s, smart 2s punish, auto-hide, cooler UI, human timing)");
+    dbg(@"loaded v3.1.2 (Maia3-79M, Catalan full theory, flag premove 0.1@≤4s, smart 2s punish, auto-hide, cooler UI, human timing)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
