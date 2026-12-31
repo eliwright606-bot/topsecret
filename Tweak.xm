@@ -3822,7 +3822,6 @@ static void fetchMove(NSString *fen) {
             int mt;
             gKTempoBand = NO;
             double threshMine = kautoFlagThresh(gKPeakMine);
-            double threshOpp = kautoFlagThresh(gKPeakOpp);
             BOOL flagBand = (mine >= 0.0 && mine < threshMine);   // only OUR clock critical
             BOOL tempoBand = (opp >= 0.0 && opp < 12.0 && mine >= 15.0);  // their clock low, we have time
             if (flagBand) {
@@ -5156,7 +5155,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.6 (Maia3-79M, flag only on our clock, reliable drag, tempo normal drag, modest brilliant extra)");
+    dbg(@"loaded v3.1.7 (Maia3-79M, flag only on our clock, reliable drag, tempo normal drag, modest brilliant extra)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
