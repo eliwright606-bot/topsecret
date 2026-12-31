@@ -841,6 +841,7 @@ static void setupFloatingButton(void) {
     [gBtnWin.rootViewController.view addSubview:gFloatBtn];
     gBtnWin.hidden = NO;
     [gBtnWin makeKeyAndVisible];
+    dbg(@"GUI: floating button created");
 
     [[UIApplication sharedApplication].delegate.window makeKeyWindow];
 }
@@ -5169,7 +5170,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.9 (Maia3-79M, fixed eval, true-recapture only, more reliable drag)");
+    dbg(@"loaded v3.1.10 (Maia3-79M, GUI retry, fixed eval, true-recapture only)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
@@ -5191,6 +5192,19 @@ static void installBoardHooks(void) {
         installBoardHooks();
     });
 
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        setupFloatingButton();
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!gFloatBtn || !gBtnWin || gBtnWin.hidden) {
+            gBtnWin = nil; gFloatBtn = nil;
+            setupFloatingButton();
+            dbg(@"GUI: retry setupFloatingButton");
+        }
+    });
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
@@ -5203,6 +5217,5 @@ static void installBoardHooks(void) {
             if (gKAuto) enginePollTick();
         }];
         dbg(@"engine poller started (instant recognition, 0.12s)");
-
     });
 }
