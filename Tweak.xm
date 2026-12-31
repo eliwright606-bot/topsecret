@@ -2602,13 +2602,14 @@ static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries) {
         if (![fen isEqualToString:gLastFen]) return;                  // advanced — done
         if (gMyColor < 0 || fenSideToMove(fen) != gMyColor) return;   // move registered
         if (![gLastAutoPlayed isEqualToString:fen]) return;           // another attempt owns it
-        if (tries >= 14) {
+        if (tries >= 8) {
             dbg([NSString stringWithFormat:@"autoplay: %@ never landed, giving up", mv]);
             return;
         }
         gLastAutoPlayed = nil;
         dbg([NSString stringWithFormat:@"autoplay: %@ didn't land, replaying (try %d)", mv, tries]);
-        chPlayStep(mv, fen, board, tries + 1);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ chPlayStep(mv, fen, board, tries + 1); });
     });
 }
 
@@ -3820,25 +3821,24 @@ static void fetchMove(NSString *fen) {
             BOOL flagBand = (mine >= 0.0 && mine < threshMine);   // only OUR clock critical
             BOOL tempoBand = (opp >= 0.0 && opp < 12.0 && mine >= 15.0);  // their clock low, we have time
             if (flagBand) {
-                // flag band: EITHER clock under 10s - scaled 0.1-1.0s (0.1 when <=4s),
-                // checks preferred. Their clock low = flag THEM with fast checks.
-                double crit = 10.0;
-                if (mine >= 0.0) crit = MIN(crit, mine);
-                if (opp >= 0.0) crit = MIN(crit, opp);
+                // flag band: OUR clock under 10s - scaled 0.1-1.0s (0.1 when <=4s)
+                double crit = mine;
                 double snap = (crit <= 4.0) ? 0.1 : (0.1 + ((crit - 4.0) / 6.0) * 0.9);
                 mt = (int)(snap * 1000);
-                gKSnapDelay = snap;    // consumed by tryAutoPlay's quick-tap path
-                gKAutoClockManaged = NO;                 // tap path: snap delay
-                dbg([NSString stringWithFormat:@"kauto FLAG BAND: us %.1fs / them %.1fs - %.2fs checking moves (mt %dms)", mine, opp, snap, mt]);
-            } else if (opp >= 0.0 && opp < 25.0 && mine >= 25.0) {
-                // TEMPO band: their clock is bleeding but not flagging yet -
-                // quick checking moves: every check burns THEIR time while we
-                // spend 0.25-0.45s (checks preferred via maiaSearch flagMode)
+                gKSnapDelay = snap;
+                gKAutoClockManaged = NO;
+                gKFastDrag = YES;
+                dbg([NSString stringWithFormat:@"kauto FLAG BAND: us %.1fs / them %.1fs - %.2fs (mt %dms)", mine, opp, snap, mt]);
+            } else if (opp >= 0.0 && opp < 25.0 && mine >= 15.0) {
+                // TEMPO band: their clock is bleeding, we have time
                 tempoBand = YES;
                 gKTempoBand = YES;
-                gKAutoClockManaged = NO;   // tap path owns the pacing
-                mt = 250 + (int)(arc4random_uniform(200));   // 0.25 - 0.45s
-                dbg([NSString stringWithFormat:@"kauto TEMPO: us %.1fs / them %.1fs - quick checking moves (mt %dms)", mine, opp, mt]);
+                gKAutoClockManaged = NO;
+                gKFastDrag = NO;
+                double tempo = 0.28 + (arc4random_uniform(1000) / 1000.0) * 0.40;  // 0.28-0.68s
+                gKSnapDelay = tempo;
+                mt = (int)(tempo * 1000);
+                dbg([NSString stringWithFormat:@"kauto TEMPO: us %.1fs / them %.1fs - %.2fs (mt %dms)", mine, opp, tempo, mt]);
             } else if (mine < 15.0) {
                 // rebuild tier: out-tick the opponent, claw the clock back -
                 // but in ultra-short games (0|10) there is nothing to rebuild
@@ -5151,7 +5151,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.3 (Maia3-79M, Catalan full theory, flag only on our clock, reliable drag, smart 2s punish, auto-hide, cooler UI, human timing)");
+    dbg(@"loaded v3.1.4 (Maia3-79M, flag only on our clock, reliable drag, tempo when they are low, human timing)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
