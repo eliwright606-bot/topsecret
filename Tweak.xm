@@ -2789,7 +2789,8 @@ static void tryAutoPlay(NSString *bestmove, NSString *fenSnap, UIView *preferred
     // only the blunder punisher uses the long 2s reaction)
     if (gKSnapDelay >= 0) {
         double d = gKSnapDelay; gKSnapDelay = -1.0;
-        gKFastDrag = (d <= 0.5);   // snap the drag for quick taps; a long stare ends with a normal drag
+        // only true flag/recapture snaps use the fast drag; tempo stays normal
+        gKFastDrag = (d <= 0.22);
         gKBlunderPunish = NO;   // one-shot: never let a stale punish freeze the NEXT move
         dbg([NSString stringWithFormat:@"kauto: quick tap in %.2fs", d]);
         playMoveAttempt(bestmove, fenSnap, preferredBoard, d);
@@ -2942,14 +2943,18 @@ static void applyEngineResult(NSString *bestmove, NSArray *extraMoves, BOOL isMa
     }
     gHideArrows = NO;   // new suggestion always shows
 
-    // Maia 79M path: brilliant / big-find long stare (works even when not using staged search).
-    // Only when we have time and not already in a snap/flag path.
+    // Maia 79M path: brilliant / big-find extra stare.
+    // The main think already happened in managed mode, so only add a modest
+    // extra pause (otherwise thinkSec + 6-14s stacks and can flag us).
     if (gKAuto && gKSnapDelay < 0.0 && gKLastMine > 12.0 &&
         ((isMate && mateIn > 0) || (evalForUs - prevEvalForSwing >= 2.0))) {
-        double pause = 6.5 + (arc4random_uniform(1000) / 1000.0) * 7.5;   // 6.5-14s
-        if (pause > gKLastMine * 0.42) pause = MAX(2.2, gKLastMine * 0.42);
-        if (gKLastMine > 25.0 && arc4random_uniform(100) < 12)
-            pause = MIN(pause * 1.3, gKLastMine * 0.48);
+        double pause;
+        if (gKAutoClockManaged) {
+            pause = 1.8 + (arc4random_uniform(1000) / 1000.0) * 2.8;  // +1.8-4.6s on top of think
+        } else {
+            pause = 6.5 + (arc4random_uniform(1000) / 1000.0) * 7.5;  // full stare
+        }
+        if (pause > gKLastMine * 0.35) pause = MAX(1.5, gKLastMine * 0.35);
         gKSnapDelay = pause;
         dbg([NSString stringWithFormat:@"kauto Maia: brilliant find - staring %.1fs", pause]);
     }
@@ -5151,7 +5156,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.4 (Maia3-79M, flag only on our clock, reliable drag, tempo when they are low, human timing)");
+    dbg(@"loaded v3.1.5 (Maia3-79M, flag only on our clock, reliable drag, tempo normal drag, modest brilliant extra)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
