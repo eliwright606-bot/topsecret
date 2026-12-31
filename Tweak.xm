@@ -2469,11 +2469,10 @@ static BOOL playMoveOnBoard(NSString *uci, NSString *fenSnap, UIView *preferredB
         CGPoint a = CGPointMake(wr.origin.x + from.x, wr.origin.y + from.y);
         CGPoint z = CGPointMake(wr.origin.x + to.x,   wr.origin.y + to.y);
         chFakeTouchFire(a, w, UITouchPhaseBegan);
-        // super-fast premove-style drag for flag / snap / recapture
-        // still needs enough steps for the board to register the gesture
-        const int steps = gKFastDrag ? 3 : 6;
-        const double stepGap = gKFastDrag ? 0.012 : 0.018;
-        const double endAt = gKFastDrag ? 0.055 : 0.14;
+        // enough steps and time for the board to recognize a real drag
+        const int steps = gKFastDrag ? 4 : 7;
+        const double stepGap = gKFastDrag ? 0.016 : 0.020;
+        const double endAt = gKFastDrag ? 0.08 : 0.16;
         for (int i = 1; i <= steps; i++) {
             CGFloat t = (CGFloat)i / steps;
             CGPoint p = CGPointMake(a.x + (z.x - a.x) * t, a.y + (z.y - a.y) * t);
@@ -2594,9 +2593,9 @@ static void chPlayStep(NSString *mv, NSString *fen, UIView *board, int tries) {
         gLastAutoPlayed = [fen copy];
     }
 
-    // verify the move actually landed: if the game hasn't advanced after
-    // 0.70s and it's still our turn, the synthetic drag didn't take - replay
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.70 * NSEC_PER_SEC)),
+    // verify the move actually landed: wait long enough for the drag to finish
+    // and the board to update before deciding it failed
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.90 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (!gKAuto || !gEnabled) return;
         if (![fen isEqualToString:gLastFen]) return;                  // advanced — done
@@ -5170,7 +5169,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.8 (Maia3-79M, fixed eval sign, true-recapture only, no 0.00s snaps)");
+    dbg(@"loaded v3.1.9 (Maia3-79M, fixed eval, true-recapture only, more reliable drag)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
