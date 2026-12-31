@@ -3337,7 +3337,13 @@ static void maiaSearch(NSString *fen, NSString *snap, BOOL stmWhite,
             for (int i = 0; i < n; i++) {
                 int src = (i == 0) ? src0 : (i <= src0 ? i - 1 : i);
                 strncpy(ls[i].move, r.moves[src], 7); ls[i].move[7] = 0;
-                if (i == 0) { ls[i].hasScore = true; ls[i].score = (int)(r.whiteEval * 100.0); }
+                if (i == 0) {
+                    // store as side-to-move centipawns so handleEngineLines
+                    // (which flips on !stmWhite) yields a true white-perspective eval
+                    double we = r.whiteEval;
+                    ls[i].hasScore = true;
+                    ls[i].score = (int)((stmWhite ? we : -we) * 100.0);
+                }
             }
             double top = r.count > 0 ? r.policy[src0] : 1.0;
             double second = 0.0;
@@ -3578,8 +3584,9 @@ static double kautoFlagThresh(double peak) {
     return 10.0;   // under 10 seconds always initiate flag mode
 }
 
-// Diff our previous turn position vs now: did the opponent just capture one
-// of our pieces (and where), and did their move give away material?
+// Diff previous opponent-to-move position vs now: true recapture only.
+// Requires exactly one of our pieces disappeared and their piece is now on
+// that square, and total piece count dropped (filters stale-FEN false positives).
 static void kautoAnalyzeOpponentMove(NSString *prev, NSString *now) {
     gKRecaptureSq = -1;
     if (!prev) prev = @"";
@@ -3589,16 +3596,24 @@ static void kautoAnalyzeOpponentMove(NSString *prev, NSString *now) {
     fenBoardParse(prev, a);
     fenBoardParse(now, b);
     BOOL weWhite = (gMyColor == 0);
+    int oursGone = 0, theirsOnOurSq = 0, captureSq = -1;
+    int piecesA = 0, piecesB = 0;
     for (int i = 0; i < 64; i++) {
+        if (a[i] && a[i] != ' ') piecesA++;
+        if (b[i] && b[i] != ' ') piecesB++;
         char pa = a[i], pb = b[i];
-        BOOL paOurs = pa && ((weWhite && isupper((unsigned char)pa)) || (!weWhite && islower((unsigned char)pa)));
-        BOOL pbTheirs = pb && ((weWhite && islower((unsigned char)pb)) || (!weWhite && isupper((unsigned char)pb)));
+        BOOL paOurs = pa && pa != ' ' && ((weWhite && isupper((unsigned char)pa)) || (!weWhite && islower((unsigned char)pa)));
+        BOOL pbTheirs = pb && pb != ' ' && ((weWhite && islower((unsigned char)pb)) || (!weWhite && isupper((unsigned char)pb)));
         if (paOurs && pbTheirs) {
-            // they landed a piece on a square our piece held = capture
-            gKRecaptureSq = i;
-            break;
+            theirsOnOurSq++;
+            captureSq = i;
         }
+        if (paOurs && (pb == 0 || pb == ' ')) oursGone++;
     }
+    // real capture: one of our pieces is gone, their piece sits on that square,
+    // and the board has fewer pieces than before
+    if (theirsOnOurSq == 1 && oursGone >= 1 && piecesB < piecesA && captureSq >= 0)
+        gKRecaptureSq = captureSq;
 }
 
 // Color probe: when a fresh game starts and the color is unknown, watch the
@@ -3763,9 +3778,9 @@ static void fetchMove(NSString *fen) {
         kautoAnalyzeOpponentMove(gKPrevTurnFen, fen);
         if (gKRecaptureSq >= 0) {
             int mt = 30;
-            gKSnapDelay = 0.0;
+            gKSnapDelay = 0.12;   // small human snap, not 0.00s
             gKAutoClockManaged = YES;
-            dbg([NSString stringWithFormat:@"kauto: they captured - INSTANT take (mt %dms)", mt]);
+            dbg([NSString stringWithFormat:@"kauto: true recapture - snap in 0.12s (mt %dms)", mt]);
             if (gUseMaia) {
                 ensureMaiaLoaded();
                 if (MaiaAvailable()) { maiaSearch(fen, snap, stmWhite, drawBoard, humanElo, 0.0, NO, searchDone); return; }   // recapture: no think beat, the 0.1s tap IS the delay
@@ -5155,7 +5170,7 @@ static void installBoardHooks(void) {
     gLoadTime = [NSDate date];
     gOrigLayouts = [NSMutableDictionary dictionary];
     loadPrefs();
-    dbg(@"loaded v3.1.7 (Maia3-79M, flag only on our clock, reliable drag, tempo normal drag, modest brilliant extra)");
+    dbg(@"loaded v3.1.8 (Maia3-79M, fixed eval sign, true-recapture only, no 0.00s snaps)");
     EngineStart();
     ensureMaiaLoaded();          // pre-warm the human model: no cold-boot lag on move 1
 
